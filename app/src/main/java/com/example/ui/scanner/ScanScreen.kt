@@ -45,6 +45,7 @@ import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Vibration
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -60,8 +62,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -103,6 +107,7 @@ import java.util.concurrent.Executors
 fun ScanScreen(
     uiState: PalletLogUiState,
     onBarcodeScanned: (rawValue: String, formatLabel: String) -> Unit,
+    onTestBarcode: (String) -> Unit,
     onTorchToggle: (Boolean) -> Unit,
     onBeepToggle: () -> Unit,
     onVibrateToggle: () -> Unit,
@@ -151,6 +156,7 @@ fun ScanScreen(
 
     var cameraUnavailable by remember { mutableStateOf(false) }
     var hasFlashUnit by remember { mutableStateOf(false) }
+    var showTestBarcodeDialog by remember { mutableStateOf(false) }
     val isPaused = uiState.activeDraft != null
     val lastRecord = uiState.records.lastOrNull()
     val pinnedEntries = ExcelColumn.stickyColumns.filter { uiState.settings.sticky.isLocked(it) }
@@ -246,31 +252,53 @@ fun ScanScreen(
                     }
                 }
 
-                // Torch Toggle Button (always >= 48dp touch target)
-                if (hasCameraPermission && !cameraUnavailable) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Test Barcode Parser Button (always >= 48dp touch target)
                     IconButton(
-                        onClick = { onTorchToggle(!uiState.torchEnabled) },
-                        enabled = hasFlashUnit,
+                        onClick = { showTestBarcodeDialog = true },
                         colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = if (uiState.torchEnabled) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
-                            },
-                            contentColor = if (uiState.torchEnabled) {
-                                MaterialTheme.colorScheme.onPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                            contentColor = MaterialTheme.colorScheme.primary
                         ),
                         modifier = Modifier
                             .size(50.dp)
-                            .testTag("scanner_torch_button")
+                            .testTag("scanner_test_barcode_button")
                     ) {
                         Icon(
-                            imageVector = if (uiState.torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
-                            contentDescription = stringResource(R.string.scanner_cd_torch)
+                            imageVector = Icons.Rounded.Code,
+                            contentDescription = stringResource(R.string.scanner_cd_test_barcode)
                         )
+                    }
+
+                    // Torch Toggle Button (always >= 48dp touch target)
+                    if (hasCameraPermission && !cameraUnavailable) {
+                        IconButton(
+                            onClick = { onTorchToggle(!uiState.torchEnabled) },
+                            enabled = hasFlashUnit,
+                            colors = IconButtonDefaults.iconButtonColors(
+                                containerColor = if (uiState.torchEnabled) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
+                                },
+                                contentColor = if (uiState.torchEnabled) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                            ),
+                            modifier = Modifier
+                                .size(50.dp)
+                                .testTag("scanner_torch_button")
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
+                                contentDescription = stringResource(R.string.scanner_cd_torch)
+                            )
+                        }
                     }
                 }
             }
@@ -490,6 +518,52 @@ fun ScanScreen(
                 )
             }
         }
+    }
+
+    if (showTestBarcodeDialog) {
+        var testInput by remember {
+            mutableStateOf(com.example.domain.BarcodeSmartParser.SAMPLE_HYPHEN_BARCODE)
+        }
+        AlertDialog(
+            onDismissRequest = { showTestBarcodeDialog = false },
+            title = { Text(stringResource(R.string.test_barcode_dialog_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.test_barcode_dialog_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = testInput,
+                        onValueChange = { testInput = it },
+                        label = { Text(stringResource(R.string.form_reparse_input_label)) },
+                        textStyle = MonoCodeStyle.copy(color = MaterialTheme.colorScheme.onSurface),
+                        singleLine = false,
+                        maxLines = 3,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("test_barcode_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showTestBarcodeDialog = false
+                        onTestBarcode(testInput)
+                    },
+                    modifier = Modifier.testTag("test_barcode_parse_button")
+                ) {
+                    Text(stringResource(R.string.test_barcode_parse_btn))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTestBarcodeDialog = false }) {
+                    Text(stringResource(R.string.form_cancel))
+                }
+            }
+        )
     }
 }
 

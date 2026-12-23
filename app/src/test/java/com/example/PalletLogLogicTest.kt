@@ -108,6 +108,61 @@ class PalletLogLogicTest {
     }
 
     @Test
+    fun parserSplitsHyphenBarcodeAndMergesInternalTowerName() {
+        val raw = "22182232-708-RIVERINE T-3-WRB-2450-305-L4"
+        val sticky = StickyFieldState(
+            lockedFields = setOf(ExcelColumn.BLOCKNAME, ExcelColumn.TYPE, ExcelColumn.PALLET_NO),
+            lockedValues = mapOf(
+                ExcelColumn.BLOCKNAME to "Af1",
+                ExcelColumn.TYPE to "SEC",
+                ExcelColumn.PALLET_NO to "10-L4"
+            )
+        )
+
+        val result = BarcodeSmartParser.parse(raw, sticky)
+        assertEquals('-', result.delimiterUsed)
+        assertEquals(7, result.fieldsMappedCount)
+        assertEquals("22182232", result.draft.code)
+        assertEquals("708", result.draft.ipo)
+        assertEquals("RIVERINE T-3", result.draft.names)
+        assertEquals("WRB", result.draft.item)
+        assertEquals("2450", result.draft.heightX)
+        assertEquals("305", result.draft.widthX)
+        assertEquals("L4", result.draft.lot)
+        // Missing/locked fields must stay untouched and Qty defaults to 1
+        assertEquals("Af1", result.draft.blockName)
+        assertEquals("SEC", result.draft.type)
+        assertEquals("10-L4", result.draft.palletNo)
+        assertEquals("1", result.draft.qty)
+    }
+
+    @Test
+    fun parserKeepsShortHyphenCodeInCodeAndPreservesLockedFieldsOnPartialHyphenScan() {
+        val sticky = StickyFieldState(
+            lockedFields = setOf(ExcelColumn.LOT, ExcelColumn.PALLET_NO),
+            lockedValues = mapOf(
+                ExcelColumn.LOT to "L9",
+                ExcelColumn.PALLET_NO to "99-L9"
+            )
+        )
+
+        val shortCode = BarcodeSmartParser.parse("10-L3", sticky)
+        assertEquals(null, shortCode.delimiterUsed)
+        assertEquals("10-L3", shortCode.draft.code)
+        assertEquals("L9", shortCode.draft.lot)
+        assertEquals("99-L9", shortCode.draft.palletNo)
+
+        val partial = BarcodeSmartParser.parse("22182232-708-RIVERINE T-3-WRB", sticky)
+        assertEquals('-', partial.delimiterUsed)
+        assertEquals("22182232", partial.draft.code)
+        assertEquals("708", partial.draft.ipo)
+        assertEquals("RIVERINE T-3", partial.draft.names)
+        assertEquals("WRB", partial.draft.item)
+        assertEquals("L9", partial.draft.lot)
+        assertEquals("99-L9", partial.draft.palletNo)
+    }
+
+    @Test
     fun xlsxWriterProducesValidWorkbookAndRoundTripsRows() {
         val sampleRows = listOf(
             ScanRecordEntity(

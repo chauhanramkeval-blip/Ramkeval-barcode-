@@ -250,6 +250,7 @@ private fun PalletLogApp(
                         AppTab.SCAN -> ScanScreen(
                             uiState = uiState,
                             onBarcodeScanned = viewModel::onBarcodeScanned,
+                            onTestBarcode = viewModel::testParseBarcode,
                             onTorchToggle = viewModel::setTorchEnabled,
                             onBeepToggle = viewModel::toggleBeep,
                             onVibrateToggle = viewModel::toggleVibrate,
@@ -297,6 +298,7 @@ private fun PalletLogApp(
             sticky = uiState.settings.sticky,
             onFieldChange = viewModel::updateDraftField,
             onToggleLock = viewModel::toggleFieldLock,
+            onReparse = viewModel::reparseActiveDraft,
             onSave = viewModel::saveActiveDraft,
             onDelete = if (activeDraft.editingId != null) {
                 {

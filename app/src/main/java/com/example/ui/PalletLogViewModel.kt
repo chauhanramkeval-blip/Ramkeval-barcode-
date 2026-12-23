@@ -194,6 +194,38 @@ class PalletLogViewModel(application: Application) : AndroidViewModel(applicatio
         _activeDraft.value = ScanDraft.fromEntity(record, rowNum)
     }
 
+    fun testParseBarcode(rawValue: String) {
+        val trimmed = rawValue.trim()
+        if (trimmed.isEmpty()) {
+            _events.tryEmit(UiEvent.ShowMessage("Enter a barcode string to test.", isError = true))
+            return
+        }
+        val parsed = BarcodeSmartParser.parse(trimmed, settingsFlow.value.sticky)
+        _lastDetectedFormat.value = "TEST"
+        _activeDraft.value = parsed.draft
+    }
+
+    fun reparseActiveDraft(rawValue: String) {
+        val current = _activeDraft.value ?: return
+        val trimmed = rawValue.trim()
+        if (trimmed.isEmpty()) {
+            _events.tryEmit(UiEvent.ShowMessage("Enter a barcode string to re-parse.", isError = true))
+            return
+        }
+        val parsed = BarcodeSmartParser.parse(trimmed, settingsFlow.value.sticky)
+        _activeDraft.value = parsed.draft.copy(
+            editingId = current.editingId,
+            editingRowNumber = current.editingRowNumber,
+            createdAt = current.createdAt
+        )
+        if (_lastDetectedFormat.value == null) {
+            _lastDetectedFormat.value = "RE-PARSE"
+        }
+        _events.tryEmit(
+            UiEvent.ShowMessage(parsed.draft.parseSummary ?: "Re-parsed barcode")
+        )
+    }
+
     fun updateDraftField(column: ExcelColumn, value: String) {
         _activeDraft.update { draft ->
             draft?.withValue(column, value)

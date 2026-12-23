@@ -32,6 +32,13 @@
     <string name="scanner_cd_vibrate">Toggle scan vibration</string>
     <string name="scanner_cd_scan_image">Scan barcode from photo</string>
     <string name="scanner_cd_manual">Add row manually</string>
+    <string name="scanner_cd_test_barcode">Test barcode parser</string>
+    <string name="test_barcode_dialog_title">Test Barcode Parser</string>
+    <string name="test_barcode_dialog_hint">Paste or edit a barcode string to verify how each field fills in.</string>
+    <string name="test_barcode_parse_btn">Parse &amp; Preview</string>
+    <string name="test_barcode_load_sample">Use Sample</string>
+    <string name="form_reparse_btn">Re-parse</string>
+    <string name="form_reparse_input_label">Raw barcode string</string>
 
     <!-- Form Sheet -->
     <string name="form_title_new">New Scan Entry</string>
