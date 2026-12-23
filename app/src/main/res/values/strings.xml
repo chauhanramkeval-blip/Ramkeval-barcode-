@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Ramkeval chauhan</string>
+
+    <!-- Navigation -->
+    <string name="nav_scan">Scan</string>
+    <string name="nav_table">Data Table</string>
+    <string name="nav_export">Export</string>
+
+    <!-- Scanner Screen -->
+    <string name="scanner_title">Ramkeval chauhan</string>
+    <string name="scanner_ready">Align barcode or QR code</string>
+    <string name="scanner_paused">Reviewing scanned item</string>
+    <string name="scanner_flashlight_on">Torch On</string>
+    <string name="scanner_flashlight_off">Torch Off</string>
+    <string name="scanner_beep_label">Beep</string>
+    <string name="scanner_vibrate_label">Vibrate</string>
+    <string name="scanner_manual_entry">Manual Entry</string>
+    <string name="scanner_scan_image">Scan Image</string>
+    <string name="scanner_camera_permission_title">Camera Access Needed</string>
+    <string name="scanner_camera_permission_body">Grant camera permission to scan 1D barcodes and 2D QR codes directly, or enter rows manually or pick an image.</string>
+    <string name="scanner_grant_camera">Enable Camera</string>
+    <string name="scanner_open_settings">Open Settings</string>
+    <string name="scanner_no_camera_found">No camera detected on this device. Use Scan Image or Manual Entry.</string>
+    <string name="scanner_no_barcode_in_image">No barcode or QR code detected in the selected image.</string>
+    <string name="scanner_image_error">Could not read the selected image.</string>
+    <string name="scanner_last_saved">Last saved</string>
+    <string name="scanner_active_pins">Locked fields</string>
+    <string name="scanner_no_pins">No fields locked yet</string>
+    <string name="scanner_cd_torch">Toggle flashlight</string>
+    <string name="scanner_cd_beep">Toggle scan beep sound</string>
+    <string name="scanner_cd_vibrate">Toggle scan vibration</string>
+    <string name="scanner_cd_scan_image">Scan barcode from photo</string>
+    <string name="scanner_cd_manual">Add row manually</string>
+
+    <!-- Form Sheet -->
+    <string name="form_title_new">New Scan Entry</string>
+    <string name="form_title_manual">Manual Row Entry</string>
+    <string name="form_title_edit">Edit Row #%1$d</string>
+    <string name="form_raw_badge">Scanned: %1$s</string>
+    <string name="form_save_row">Save Row</string>
+    <string name="form_update_row">Update Row</string>
+    <string name="form_cancel">Cancel</string>
+    <string name="form_delete">Delete</string>
+    <string name="form_pin_hint">Tap pin to keep value for next scan</string>
+    <string name="form_cd_pin_on">Unlock %1$s field</string>
+    <string name="form_cd_pin_off">Lock %1$s field</string>
+    <string name="form_cd_close">Close entry form</string>
+    <string name="form_qty_invalid">Qty must be a valid number (defaults to 1)</string>
+    <string name="form_code_or_item_hint">Tip: You can enter values or scan again anytime</string>
+    <string name="form_smart_parsed">Auto-split %1$d fields via \"%2$s\"</string>
+    <string name="form_single_code">Single value mapped to CODE</string>
+
+    <!-- Data Table Screen -->
+    <string name="table_title">Data Table</string>
+    <string name="table_stat_rows">Rows</string>
+    <string name="table_stat_qty">Total Qty</string>
+    <string name="table_stat_pallets">Pallets</string>
+    <string name="table_search_placeholder">Search CODE, ITEM, IPO, LOT, PALLET…</string>
+    <string name="table_clear_search">Clear search</string>
+    <string name="table_empty_title">No scanned items yet</string>
+    <string name="table_empty_body">Scan a barcode or QR code, pick an image, or tap + to add your first row.</string>
+    <string name="table_empty_filter_title">No matching rows</string>
+    <string name="table_empty_filter_body">Try a different search term or clear your filter.</string>
+    <string name="table_action_edit">Edit</string>
+    <string name="table_action_delete">Delete</string>
+    <string name="table_delete_title">Delete Row?</string>
+    <string name="table_delete_body">Remove row with CODE \"%1$s\" and ITEM \"%2$s\"? This cannot be undone.</string>
+    <string name="table_go_scan">Start Scanning</string>
+    <string name="table_cd_add">Add row manually</string>
+
+    <!-- Export & Settings Screen -->
+    <string name="export_title">Export &amp; Settings</string>
+    <string name="export_summary_heading">Excel Workbook (.xlsx)</string>
+    <string name="export_summary_caption">Exact 12-column header format, bold styled header, auto-filter, frozen row 1, numeric Qty/dimensions.</string>
+    <string name="export_filename_label">File name (without .xlsx)</string>
+    <string name="export_primary_btn">Export to Excel (.xlsx)</string>
+    <string name="export_share_btn">Share Excel File</string>
+    <string name="export_append_btn">Append to Existing .xlsx</string>
+    <string name="export_import_btn">Import Rows from .xlsx</string>
+    <string name="export_last_file">Last export: %1$s</string>
+    <string name="export_empty_warning">Add at least one row before exporting.</string>
+    <string name="export_success_saved">Saved %1$s to Downloads</string>
+    <string name="export_success_appended">Appended %1$d rows into %2$s</string>
+    <string name="export_success_imported">Imported %1$d rows from %2$s</string>
+    <string name="export_error_generic">Export failed: %1$s</string>
+    <string name="export_columns_title">Column Order (1–12)</string>
+    <string name="export_sticky_title">Sticky / Locked Fields</string>
+    <string name="export_sticky_subtitle">Pinned fields auto-fill on every new scan or manual entry.</string>
+    <string name="export_feedback_title">Scanner Feedback</string>
+    <string name="export_beep_title">Beep on Scan</string>
+    <string name="export_beep_desc">Play short confirmation tone when a code is read</string>
+    <string name="export_vibrate_title">Vibrate on Scan</string>
+    <string name="export_vibrate_desc">Trigger crisp haptic pulse on successful scan</string>
+    <string name="export_theme_title">Appearance</string>
+    <string name="export_theme_system">System</string>
+    <string name="export_theme_light">Light</string>
+    <string name="export_theme_dark">Dark</string>
+    <string name="export_danger_title">Batch Management</string>
+    <string name="export_clear_btn">Clear All Data</string>
+    <string name="export_clear_dialog_title">Clear All Scanned Data?</string>
+    <string name="export_clear_dialog_body">This permanently deletes all %1$d rows (%2$s total Qty) so you can start a new batch or pallet. Sticky locked fields can stay pinned.</string>
+    <string name="export_clear_keep_pins">Keep locked field values</string>
+    <string name="export_clear_confirm">Clear All</string>
+    <string name="export_cleared_toast">All rows cleared. Ready for new batch.</string>
+</resources>
