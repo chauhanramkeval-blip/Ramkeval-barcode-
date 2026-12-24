@@ -1,20 +1,33 @@
 package com.example.ui.scanner
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
-import androidx.annotation.OptIn
-import androidx.camera.core.ExperimentalGetImage
-import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
+data class DualScanFrameOutput(
+    val barcodes: List<String>,
+    val formatLabels: List<String>,
+    val ocrLines: List<String>
+)
+
 /**
- * Shared ML Kit options supporting all industrial 1D & 2D barcode formats.
+ * Shared ML Kit dual processor: runs ALL-barcode detection AND Latin OCR text recognition
+ * simultaneously on the same captured camera frame or gallery photo.
  */
 object BarcodeScannerConfig {
     val options: BarcodeScannerOptions = BarcodeScannerOptions.Builder()
@@ -52,79 +65,122 @@ object BarcodeScannerConfig {
         else -> "BARCODE"
     }
 
-    suspend fun scanFromUri(context: Context, uri: Uri): Result<Pair<String, String>?> {
-        return runCatching {
-            val image = InputImage.fromFilePath(context, uri)
-            val scanner = BarcodeScanning.getClient(options)
-            try {
-                suspendCancellableCoroutine { cont ->
-                    scanner.process(image)
-                        .addOnSuccessListener { barcodes ->
-                            val first = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
-                            if (first != null) {
-                                cont.resume(first.rawValue.orEmpty() to formatLabel(first.format))
-                            } else {
-                                cont.resume(null)
-                            }
-                        }
-                        .addOnFailureListener {
-                            cont.resume(null)
-                        }
-                }
-            } finally {
-                scanner.close()
+    suspend fun scanLabelFromUri(context: Context, uri: Uri): Result<DualScanFrameOutput> {
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val inputImage = InputImage.fromFilePath(context, uri)
+                runDualMlKit(inputImage)
             }
         }
     }
-}
 
-class BarcodeImageAnalyzer(
-    private val isPaused: () -> Boolean,
-    private val onBarcodeDetected: (rawValue: String, formatLabel: String) -> Unit
-) : ImageAnalysis.Analyzer {
-
-    private val scanner = BarcodeScanning.getClient(BarcodeScannerConfig.options)
-    private var lastScanTimestamp = 0L
-
-    @OptIn(ExperimentalGetImage::class)
-    override fun analyze(imageProxy: ImageProxy) {
-        if (isPaused()) {
-            imageProxy.close()
-            return
+    suspend fun scanLabelFromBitmap(bitmap: Bitmap): Result<DualScanFrameOutput> {
+        return withContext(Dispatchers.Default) {
+            runCatching {
+                val inputImage = InputImage.fromBitmap(bitmap, 0)
+                runDualMlKit(inputImage)
+            }
         }
+    }
 
-        val now = System.currentTimeMillis()
-        if (now - lastScanTimestamp < 900L) {
-            imageProxy.close()
-            return
-        }
+    private suspend fun runDualMlKit(image: InputImage): DualScanFrameOutput = coroutineScope {
+        val barcodeDeferred = async { detectAllBarcodes(image) }
+        val ocrDeferred = async { recognizeAllTextLines(image) }
 
-        val mediaImage = imageProxy.image
-        if (mediaImage == null) {
-            imageProxy.close()
-            return
-        }
+        val barcodePairs = barcodeDeferred.await()
+        val ocrLines = ocrDeferred.await()
 
-        val image = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
-        scanner.process(image)
-            .addOnSuccessListener { barcodes ->
-                if (!isPaused()) {
-                    val detected = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
-                    if (detected != null) {
-                        lastScanTimestamp = System.currentTimeMillis()
-                        onBarcodeDetected(
-                            detected.rawValue.orEmpty(),
-                            BarcodeScannerConfig.formatLabel(detected.format)
-                        )
+        DualScanFrameOutput(
+            barcodes = barcodePairs.map { it.first },
+            formatLabels = barcodePairs.map { it.second }.distinct(),
+            ocrLines = ocrLines
+        )
+    }
+
+    private suspend fun detectAllBarcodes(image: InputImage): List<Pair<String, String>> {
+        val scanner = BarcodeScanning.getClient(options)
+        return try {
+            suspendCancellableCoroutine { cont ->
+                scanner.process(image)
+                    .addOnSuccessListener { barcodes ->
+                        val detected = barcodes.mapNotNull { bc ->
+                            val raw = bc.rawValue?.trim()
+                            if (raw.isNullOrEmpty()) null else raw to formatLabel(bc.format)
+                        }
+                        cont.resume(detected)
                     }
-                }
+                    .addOnFailureListener {
+                        cont.resume(emptyList())
+                    }
             }
-            .addOnCompleteListener {
-                imageProxy.close()
-            }
+        } finally {
+            scanner.close()
+        }
     }
 
-    fun close() {
-        scanner.close()
+    private suspend fun recognizeAllTextLines(image: InputImage): List<String> {
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        return try {
+            suspendCancellableCoroutine { cont ->
+                recognizer.process(image)
+                    .addOnSuccessListener { visionText ->
+                        val lines = visionText.textBlocks.flatMap { block ->
+                            block.lines.map { line -> line.text.trim() }
+                        }.filter { it.isNotEmpty() }
+                        cont.resume(lines)
+                    }
+                    .addOnFailureListener {
+                        cont.resume(emptyList())
+                    }
+            }
+        } finally {
+            recognizer.close()
+        }
+    }
+
+    /**
+     * Converts a CameraX ImageCapture ImageProxy (JPEG or YUV) into an upright Bitmap
+     * safely bounded in memory for fast, crisp dual Barcode + OCR recognition.
+     */
+    fun imageProxyToRotatedBitmap(imageProxy: ImageProxy): Bitmap? {
+        return runCatching {
+            val rawBitmap = if (imageProxy.planes.size == 1) {
+                val buffer = imageProxy.planes[0].buffer
+                val bytes = ByteArray(buffer.remaining())
+                buffer.get(bytes)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            } else {
+                imageProxy.toBitmap()
+            } ?: return@runCatching null
+
+            val rotation = imageProxy.imageInfo.rotationDegrees
+            val maxDim = 1800f
+            val scale = minOf(
+                1f,
+                maxDim / maxOf(rawBitmap.width, rawBitmap.height).toFloat()
+            )
+
+            if (rotation == 0 && scale >= 0.99f) {
+                rawBitmap
+            } else {
+                val matrix = Matrix().apply {
+                    if (scale < 0.99f) postScale(scale, scale)
+                    if (rotation != 0) postRotate(rotation.toFloat())
+                }
+                val transformed = Bitmap.createBitmap(
+                    rawBitmap,
+                    0,
+                    0,
+                    rawBitmap.width,
+                    rawBitmap.height,
+                    matrix,
+                    true
+                )
+                if (transformed != rawBitmap) {
+                    rawBitmap.recycle()
+                }
+                transformed
+            }
+        }.getOrNull()
     }
 }

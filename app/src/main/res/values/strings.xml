@@ -9,21 +9,24 @@
 
     <!-- Scanner Screen -->
     <string name="scanner_title">Ramkeval chauhan</string>
-    <string name="scanner_ready">Align barcode or QR code</string>
-    <string name="scanner_paused">Reviewing scanned item</string>
+    <string name="scanner_ready">Fit entire label inside frame</string>
+    <string name="scanner_paused">Reviewing detected label</string>
+    <string name="scanner_scanning_label">Reading barcode &amp; text…</string>
+    <string name="scanner_capture_and_scan">Capture &amp; Scan</string>
     <string name="scanner_flashlight_on">Torch On</string>
     <string name="scanner_flashlight_off">Torch Off</string>
     <string name="scanner_beep_label">Beep</string>
     <string name="scanner_vibrate_label">Vibrate</string>
     <string name="scanner_manual_entry">Manual Entry</string>
-    <string name="scanner_scan_image">Scan Image</string>
+    <string name="scanner_scan_image">Gallery</string>
     <string name="scanner_camera_permission_title">Camera Access Needed</string>
     <string name="scanner_camera_permission_body">Grant camera permission to scan 1D barcodes and 2D QR codes directly, or enter rows manually or pick an image.</string>
     <string name="scanner_grant_camera">Enable Camera</string>
     <string name="scanner_open_settings">Open Settings</string>
-    <string name="scanner_no_camera_found">No camera detected on this device. Use Scan Image or Manual Entry.</string>
-    <string name="scanner_no_barcode_in_image">No barcode or QR code detected in the selected image.</string>
+    <string name="scanner_no_camera_found">No camera detected on this device. Use Gallery or Manual Entry.</string>
+    <string name="scanner_no_barcode_in_image">No barcode or readable label text detected. Try moving closer with good light.</string>
     <string name="scanner_image_error">Could not read the selected image.</string>
+    <string name="scanner_capture_error">Could not capture photo. Please try again.</string>
     <string name="scanner_last_saved">Last saved</string>
     <string name="scanner_active_pins">Locked fields</string>
     <string name="scanner_no_pins">No fields locked yet</string>
@@ -41,11 +44,13 @@
     <string name="form_reparse_input_label">Raw barcode string</string>
 
     <!-- Form Sheet -->
-    <string name="form_title_new">New Scan Entry</string>
+    <string name="form_title_new">Detected Label Preview</string>
     <string name="form_title_manual">Manual Row Entry</string>
     <string name="form_title_edit">Edit Row #%1$d</string>
     <string name="form_raw_badge">Scanned: %1$s</string>
-    <string name="form_save_row">Save Row</string>
+    <string name="form_dual_scan_heading">Detected Barcode + OCR Text</string>
+    <string name="form_dual_ignored_prefix">Ignored: %1$s</string>
+    <string name="form_save_row">Add to Table</string>
     <string name="form_update_row">Update Row</string>
     <string name="form_cancel">Cancel</string>
     <string name="form_delete">Delete</string>

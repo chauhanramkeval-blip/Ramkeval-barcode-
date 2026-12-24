@@ -66,6 +66,7 @@ import com.example.data.ExcelColumn
 import com.example.data.ScanDraft
 import com.example.data.StickyFieldState
 import com.example.domain.BarcodeSmartParser
+import com.example.ui.DualScanPreviewUi
 import com.example.ui.theme.MonoCodeStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -73,6 +74,7 @@ import com.example.ui.theme.MonoCodeStyle
 fun EntryFormSheet(
     draft: ScanDraft,
     formatLabel: String?,
+    dualScanPreview: DualScanPreviewUi? = null,
     sticky: StickyFieldState,
     onFieldChange: (ExcelColumn, String) -> Unit,
     onToggleLock: (ExcelColumn, String) -> Unit,
@@ -163,63 +165,99 @@ fun EntryFormSheet(
                 }
             }
 
-            // Smart parse banner when opened from barcode scan
+            // Smart parse / Detected Barcode + OCR Text preview card
             AnimatedVisibility(visible = draft.rawScanText != null && !showReparseEditor) {
                 Surface(
                     onClick = { showReparseEditor = true },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                        .testTag("form_detected_preview_card"),
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.QrCodeScanner,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (!formatLabel.isNullOrBlank()) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.secondary,
-                                        contentColor = MaterialTheme.colorScheme.onSecondary,
-                                        shape = RoundedCornerShape(4.dp)
-                                    ) {
-                                        Text(
-                                            text = formatLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.QrCodeScanner,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            if (!formatLabel.isNullOrBlank()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary,
+                                    shape = RoundedCornerShape(4.dp)
+                                ) {
+                                    Text(
+                                        text = formatLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
                                 }
+                            }
+                            Text(
+                                text = if (dualScanPreview != null) {
+                                    stringResource(R.string.form_dual_scan_heading)
+                                } else {
+                                    draft.parseSummary.orEmpty()
+                                },
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        if (dualScanPreview != null) {
+                            if (dualScanPreview.uniqueBarcodes.isNotEmpty()) {
+                                val dupLabel = if (dualScanPreview.rawBarcodeCount > dualScanPreview.uniqueBarcodes.size) {
+                                    " (${dualScanPreview.rawBarcodeCount}x deduped)"
+                                } else ""
                                 Text(
-                                    text = draft.parseSummary.orEmpty(),
-                                    style = MaterialTheme.typography.labelMedium,
+                                    text = "BC: ${dualScanPreview.uniqueBarcodes.joinToString(", ")}$dupLabel",
+                                    style = MonoCodeStyle.copy(fontWeight = FontWeight.Bold),
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            if (!draft.rawScanText.isNullOrBlank()) {
-                                Spacer(modifier = Modifier.height(2.dp))
+                            if (dualScanPreview.usedOcrLines.isNotEmpty()) {
                                 Text(
-                                    text = draft.rawScanText,
+                                    text = "OCR: ${dualScanPreview.usedOcrLines.joinToString("  •  ")}",
                                     style = MonoCodeStyle,
-                                    maxLines = 2,
+                                    maxLines = 3,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            if (dualScanPreview.ignoredOcrLines.isNotEmpty()) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.form_dual_ignored_prefix,
+                                        dualScanPreview.ignoredOcrLines.take(3).joinToString(", ")
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        } else if (!draft.rawScanText.isNullOrBlank()) {
+                            Text(
+                                text = draft.rawScanText,
+                                style = MonoCodeStyle,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

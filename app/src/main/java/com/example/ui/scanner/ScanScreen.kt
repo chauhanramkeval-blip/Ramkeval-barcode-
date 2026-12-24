@@ -10,7 +10,9 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -46,17 +48,20 @@ import androidx.compose.material.icons.outlined.Vibration
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
-import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -73,7 +78,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,6 +102,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.data.ExcelColumn
 import com.example.data.ScanRecordEntity
+import com.example.domain.BarcodeSmartParser
+import com.example.domain.LabelDualScanParser
 import com.example.ui.PalletLogUiState
 import com.example.ui.theme.MonoCodeStyle
 import kotlinx.coroutines.launch
@@ -106,8 +112,9 @@ import java.util.concurrent.Executors
 @Composable
 fun ScanScreen(
     uiState: PalletLogUiState,
-    onBarcodeScanned: (rawValue: String, formatLabel: String) -> Unit,
+    onDualLabelScanned: (barcodes: List<String>, formatLabels: List<String>, ocrLines: List<String>) -> Unit,
     onTestBarcode: (String) -> Unit,
+    onTestDualLabel: (barcode: String, ocrText: String) -> Unit,
     onTorchToggle: (Boolean) -> Unit,
     onBeepToggle: () -> Unit,
     onVibrateToggle: () -> Unit,
@@ -135,17 +142,30 @@ fun ScanScreen(
         permissionRequestedOnce = true
     }
 
-    val photoPickerLauncher = rememberLauncherForActivityResult(
+    var isProcessingLabel by remember { mutableStateOf(false) }
+    var cameraUnavailable by remember { mutableStateOf(false) }
+    var hasFlashUnit by remember { mutableStateOf(false) }
+    var imageCaptureRef by remember { mutableStateOf<ImageCapture?>(null) }
+    var showTestDialog by remember { mutableStateOf(false) }
+    val captureExecutor = remember { Executors.newSingleThreadExecutor() }
+
+    DisposableEffect(Unit) {
+        onDispose { captureExecutor.shutdown() }
+    }
+
+    val galleryPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
-        if (uri != null) {
+        if (uri != null && !isProcessingLabel) {
+            isProcessingLabel = true
             scope.launch {
-                val result = BarcodeScannerConfig.scanFromUri(context, uri)
-                result.onSuccess { match ->
-                    if (match != null) {
-                        onBarcodeScanned(match.first, match.second)
-                    } else {
+                val result = BarcodeScannerConfig.scanLabelFromUri(context, uri)
+                isProcessingLabel = false
+                result.onSuccess { output ->
+                    if (output.barcodes.isEmpty() && output.ocrLines.isEmpty()) {
                         onShowMessage(context.getString(R.string.scanner_no_barcode_in_image), true)
+                    } else {
+                        onDualLabelScanned(output.barcodes, output.formatLabels, output.ocrLines)
                     }
                 }.onFailure {
                     onShowMessage(context.getString(R.string.scanner_image_error), true)
@@ -154,9 +174,56 @@ fun ScanScreen(
         }
     }
 
-    var cameraUnavailable by remember { mutableStateOf(false) }
-    var hasFlashUnit by remember { mutableStateOf(false) }
-    var showTestBarcodeDialog by remember { mutableStateOf(false) }
+    fun captureAndScanLabel() {
+        val capture = imageCaptureRef ?: return
+        if (isProcessingLabel) return
+        isProcessingLabel = true
+
+        capture.takePicture(
+            captureExecutor,
+            object : ImageCapture.OnImageCapturedCallback() {
+                override fun onCaptureSuccess(image: ImageProxy) {
+                    val bitmap = try {
+                        BarcodeScannerConfig.imageProxyToRotatedBitmap(image)
+                    } finally {
+                        image.close()
+                    }
+                    if (bitmap == null) {
+                        scope.launch {
+                            isProcessingLabel = false
+                            onShowMessage(context.getString(R.string.scanner_capture_error), true)
+                        }
+                        return
+                    }
+                    scope.launch {
+                        val result = try {
+                            BarcodeScannerConfig.scanLabelFromBitmap(bitmap)
+                        } finally {
+                            bitmap.recycle()
+                        }
+                        isProcessingLabel = false
+                        result.onSuccess { output ->
+                            if (output.barcodes.isEmpty() && output.ocrLines.isEmpty()) {
+                                onShowMessage(context.getString(R.string.scanner_no_barcode_in_image), true)
+                            } else {
+                                onDualLabelScanned(output.barcodes, output.formatLabels, output.ocrLines)
+                            }
+                        }.onFailure {
+                            onShowMessage(context.getString(R.string.scanner_capture_error), true)
+                        }
+                    }
+                }
+
+                override fun onError(exception: ImageCaptureException) {
+                    scope.launch {
+                        isProcessingLabel = false
+                        onShowMessage(context.getString(R.string.scanner_capture_error), true)
+                    }
+                }
+            }
+        )
+    }
+
     val isPaused = uiState.activeDraft != null
     val lastRecord = uiState.records.lastOrNull()
     val pinnedEntries = ExcelColumn.stickyColumns.filter { uiState.settings.sticky.isLocked(it) }
@@ -168,15 +235,15 @@ fun ScanScreen(
     ) {
         when {
             hasCameraPermission && !cameraUnavailable -> {
-                LiveCameraScannerPreview(
-                    isPaused = isPaused,
+                LiveLabelCameraPreview(
                     torchEnabled = uiState.torchEnabled,
-                    onBarcodeScanned = onBarcodeScanned,
+                    onImageCaptureReady = { imageCaptureRef = it },
                     onFlashAvailabilityChanged = { hasFlashUnit = it },
                     onCameraError = { cameraUnavailable = true },
                     modifier = Modifier.fillMaxSize()
                 )
-                ScannerReticleOverlay(
+                LabelFramingOverlay(
+                    isProcessing = isProcessingLabel,
                     isPaused = isPaused,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -236,7 +303,9 @@ fun ScanScreen(
                         )
                         Text(
                             text = stringResource(R.string.scanner_title),
-                            style = MaterialTheme.typography.titleMedium
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Surface(
                             color = MaterialTheme.colorScheme.primary,
@@ -256,9 +325,9 @@ fun ScanScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Test Barcode Parser Button (always >= 48dp touch target)
+                    // Test Barcode / Dual-Label Parser Button
                     IconButton(
-                        onClick = { showTestBarcodeDialog = true },
+                        onClick = { showTestDialog = true },
                         colors = IconButtonDefaults.iconButtonColors(
                             containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
                             contentColor = MaterialTheme.colorScheme.primary
@@ -273,7 +342,7 @@ fun ScanScreen(
                         )
                     }
 
-                    // Torch Toggle Button (always >= 48dp touch target)
+                    // Flashlight / Torch Toggle Button
                     if (hasCameraPermission && !cameraUnavailable) {
                         IconButton(
                             onClick = { onTorchToggle(!uiState.torchEnabled) },
@@ -303,25 +372,29 @@ fun ScanScreen(
                 }
             }
 
-            // Status chip centered
+            // Status Chip
             if (hasCameraPermission && !cameraUnavailable) {
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Surface(
-                        color = if (isPaused) {
-                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.95f)
-                        } else {
-                            Color(0xFF0F172A).copy(alpha = 0.80f)
+                        color = when {
+                            isProcessingLabel -> MaterialTheme.colorScheme.primary.copy(alpha = 0.95f)
+                            isPaused -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.95f)
+                            else -> Color(0xFF0F172A).copy(alpha = 0.82f)
                         },
-                        contentColor = if (isPaused) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            Color.White
+                        contentColor = when {
+                            isProcessingLabel -> MaterialTheme.colorScheme.onPrimary
+                            isPaused -> MaterialTheme.colorScheme.onSecondaryContainer
+                            else -> Color.White
                         },
                         shape = RoundedCornerShape(50)
                     ) {
                         Text(
                             text = stringResource(
-                                if (isPaused) R.string.scanner_paused else R.string.scanner_ready
+                                when {
+                                    isProcessingLabel -> R.string.scanner_scanning_label
+                                    isPaused -> R.string.scanner_paused
+                                    else -> R.string.scanner_ready
+                                }
                             ),
                             style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
@@ -375,7 +448,7 @@ fun ScanScreen(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Last saved row quick-review card
+            // Last saved mini-card
             if (lastRecord != null) {
                 Surface(
                     onClick = { onEditRecord(lastRecord) },
@@ -409,9 +482,14 @@ fun ScanScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Qty ${lastRecord.qty}" +
-                                    (if (lastRecord.lot.isNotBlank()) "  |  LOT ${lastRecord.lot}" else "") +
-                                    (if (lastRecord.palletNo.isNotBlank()) "  |  PLT ${lastRecord.palletNo}" else ""),
+                                text = buildString {
+                                    append("Qty ${lastRecord.qty}")
+                                    if (lastRecord.widthX.isNotBlank() || lastRecord.heightX.isNotBlank()) {
+                                        append("  |  ${lastRecord.widthX}×${lastRecord.heightX}")
+                                    }
+                                    if (lastRecord.lot.isNotBlank()) append("  |  LOT ${lastRecord.lot}")
+                                    if (lastRecord.names.isNotBlank()) append("  |  ${lastRecord.names}")
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -428,7 +506,7 @@ fun ScanScreen(
                 }
             }
 
-            // Quick toggle pills: Beep, Vibrate, Scan Image
+            // Quick pills: Beep, Vibrate, Gallery
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -457,16 +535,17 @@ fun ScanScreen(
                 )
                 Surface(
                     onClick = {
-                        photoPickerLauncher.launch(
+                        galleryPickerLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
+                    enabled = !isProcessingLabel,
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
-                        .weight(1.2f)
+                        .weight(1.15f)
                         .height(48.dp)
                         .testTag("scanner_pick_image_button")
                 ) {
@@ -476,7 +555,7 @@ fun ScanScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ImageSearch,
+                            imageVector = Icons.Rounded.PhotoLibrary,
                             contentDescription = stringResource(R.string.scanner_cd_scan_image),
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
@@ -492,66 +571,186 @@ fun ScanScreen(
                 }
             }
 
-            // Large primary Manual Entry button for rapid warehouse entry
-            Button(
-                onClick = onManualEntry,
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ),
-                contentPadding = PaddingValues(vertical = 15.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .testTag("scanner_manual_entry_button")
+            // Primary Action Row: Big "CAPTURE & SCAN" + Manual Entry button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = stringResource(R.string.scanner_cd_manual),
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.scanner_manual_entry).uppercase(),
-                    style = MaterialTheme.typography.labelLarge
-                )
+                if (hasCameraPermission && !cameraUnavailable) {
+                    Button(
+                        onClick = ::captureAndScanLabel,
+                        enabled = !isProcessingLabel && imageCaptureRef != null,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                        modifier = Modifier
+                            .weight(1.75f)
+                            .height(58.dp)
+                            .testTag("scanner_capture_button")
+                    ) {
+                        if (isProcessingLabel) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.5.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "SCANNING…",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.DocumentScanner,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.scanner_capture_and_scan).uppercase(),
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onManualEntry,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(58.dp)
+                            .testTag("scanner_manual_entry_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = stringResource(R.string.scanner_cd_manual),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "MANUAL",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = onManualEntry,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .testTag("scanner_manual_entry_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = stringResource(R.string.scanner_cd_manual),
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.scanner_manual_entry).uppercase(),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
             }
         }
     }
 
-    if (showTestBarcodeDialog) {
-        var testInput by remember {
-            mutableStateOf(com.example.domain.BarcodeSmartParser.SAMPLE_HYPHEN_BARCODE)
-        }
+    // Test Dual-Label (Barcode + OCR) OR Single Hyphen Barcode Dialog
+    if (showTestDialog) {
+        var useDualMode by remember { mutableStateOf(true) }
+        var barcodeInput by remember { mutableStateOf(LabelDualScanParser.SAMPLE_BARCODE) }
+        var ocrInput by remember { mutableStateOf(LabelDualScanParser.SAMPLE_OCR_TEXT) }
+        var singleBarcodeInput by remember { mutableStateOf(BarcodeSmartParser.SAMPLE_HYPHEN_BARCODE) }
+
         AlertDialog(
-            onDismissRequest = { showTestBarcodeDialog = false },
+            onDismissRequest = { showTestDialog = false },
             title = { Text(stringResource(R.string.test_barcode_dialog_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = stringResource(R.string.test_barcode_dialog_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = testInput,
-                        onValueChange = { testInput = it },
-                        label = { Text(stringResource(R.string.form_reparse_input_label)) },
-                        textStyle = MonoCodeStyle.copy(color = MaterialTheme.colorScheme.onSurface),
-                        singleLine = false,
-                        maxLines = 3,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("test_barcode_input")
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = useDualMode,
+                            onClick = { useDualMode = true },
+                            label = { Text("Label (BC + OCR)") },
+                            modifier = Modifier.testTag("test_mode_dual_chip")
+                        )
+                        FilterChip(
+                            selected = !useDualMode,
+                            onClick = { useDualMode = false },
+                            label = { Text("Single Code") },
+                            modifier = Modifier.testTag("test_mode_single_chip")
+                        )
+                    }
+
+                    if (useDualMode) {
+                        OutlinedTextField(
+                            value = barcodeInput,
+                            onValueChange = { barcodeInput = it },
+                            label = { Text("Barcode(s)") },
+                            textStyle = MonoCodeStyle.copy(color = MaterialTheme.colorScheme.onSurface),
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("test_dual_barcode_input")
+                        )
+                        OutlinedTextField(
+                            value = ocrInput,
+                            onValueChange = { ocrInput = it },
+                            label = { Text("OCR Label Text") },
+                            textStyle = MonoCodeStyle.copy(color = MaterialTheme.colorScheme.onSurface),
+                            minLines = 4,
+                            maxLines = 6,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("test_dual_ocr_input")
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(R.string.test_barcode_dialog_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = singleBarcodeInput,
+                            onValueChange = { singleBarcodeInput = it },
+                            label = { Text(stringResource(R.string.form_reparse_input_label)) },
+                            textStyle = MonoCodeStyle.copy(color = MaterialTheme.colorScheme.onSurface),
+                            singleLine = false,
+                            maxLines = 3,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("test_barcode_input")
+                        )
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        showTestBarcodeDialog = false
-                        onTestBarcode(testInput)
+                        showTestDialog = false
+                        if (useDualMode) {
+                            onTestDualLabel(barcodeInput, ocrInput)
+                        } else {
+                            onTestBarcode(singleBarcodeInput)
+                        }
                     },
                     modifier = Modifier.testTag("test_barcode_parse_button")
                 ) {
@@ -559,7 +758,7 @@ fun ScanScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showTestBarcodeDialog = false }) {
+                TextButton(onClick = { showTestDialog = false }) {
                     Text(stringResource(R.string.form_cancel))
                 }
             }
@@ -618,29 +817,16 @@ private fun QuickFeedbackPill(
 }
 
 @Composable
-private fun LiveCameraScannerPreview(
-    isPaused: Boolean,
+private fun LiveLabelCameraPreview(
     torchEnabled: Boolean,
-    onBarcodeScanned: (String, String) -> Unit,
+    onImageCaptureReady: (ImageCapture) -> Unit,
     onFlashAvailabilityChanged: (Boolean) -> Unit,
     onCameraError: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val currentPaused by rememberUpdatedState(isPaused)
-    val currentCallback by rememberUpdatedState(onBarcodeScanned)
-    val executor = remember { Executors.newSingleThreadExecutor() }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
-
-    val analyzer = remember {
-        BarcodeImageAnalyzer(
-            isPaused = { currentPaused },
-            onBarcodeDetected = { raw, format ->
-                currentCallback(raw, format)
-            }
-        )
-    }
 
     LaunchedEffect(torchEnabled, boundCamera) {
         runCatching {
@@ -648,13 +834,6 @@ private fun LiveCameraScannerPreview(
             if (cam != null && cam.cameraInfo.hasFlashUnit()) {
                 cam.cameraControl.enableTorch(torchEnabled)
             }
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            runCatching { analyzer.close() }
-            executor.shutdown()
         }
     }
 
@@ -672,10 +851,9 @@ private fun LiveCameraScannerPreview(
                     val preview = Preview.Builder().build().also {
                         it.surfaceProvider = previewView.surfaceProvider
                     }
-                    val imageAnalysis = ImageAnalysis.Builder()
-                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    val imageCapture = ImageCapture.Builder()
+                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                         .build()
-                        .also { it.setAnalyzer(executor, analyzer) }
 
                     val selector = if (cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
                         CameraSelector.DEFAULT_BACK_CAMERA
@@ -688,9 +866,10 @@ private fun LiveCameraScannerPreview(
                         lifecycleOwner,
                         selector,
                         preview,
-                        imageAnalysis
+                        imageCapture
                     )
                     boundCamera = camera
+                    onImageCaptureReady(imageCapture)
                     onFlashAvailabilityChanged(camera.cameraInfo.hasFlashUnit())
                 }.onFailure {
                     onCameraError()
@@ -702,40 +881,47 @@ private fun LiveCameraScannerPreview(
 }
 
 @Composable
-private fun ScannerReticleOverlay(
+private fun LabelFramingOverlay(
+    isProcessing: Boolean,
     isPaused: Boolean,
     modifier: Modifier = Modifier
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
     val confirmColor = MaterialTheme.colorScheme.secondary
-    val frameColor = if (isPaused) confirmColor else primaryColor
+    val frameColor = when {
+        isPaused -> confirmColor
+        else -> primaryColor
+    }
 
-    val transition = rememberInfiniteTransition(label = "scan_line")
-    val lineProgress by transition.animateFloat(
+    val transition = rememberInfiniteTransition(label = "label_scan")
+    val sweepProgress by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1900, easing = LinearEasing),
+            animation = tween(durationMillis = 1500, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "laser_y"
+        label = "sweep_y"
     )
 
     Canvas(
         modifier = modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
     ) {
-        val boxWidth = size.width * 0.78f
-        val boxHeight = (boxWidth * 0.62f).coerceAtMost(size.height * 0.36f)
+        // Generous rectangular guide sized to hold an entire printed label + corner barcodes
+        val boxWidth = size.width * 0.88f
+        val boxHeight = (boxWidth * 0.72f).coerceAtMost(size.height * 0.44f)
         val left = (size.width - boxWidth) / 2f
-        val top = (size.height - boxHeight) * 0.40f
-        val cornerLen = 30.dp.toPx()
+        val top = (size.height - boxHeight) * 0.38f
+        val right = left + boxWidth
+        val bottom = top + boxHeight
+        val cornerLen = 32.dp.toPx()
         val strokeWidth = 4.dp.toPx()
         val radius = 16.dp.toPx()
 
-        // Dim outer area
-        drawRect(color = Color.Black.copy(alpha = 0.48f))
+        // Dim outside area
+        drawRect(color = Color.Black.copy(alpha = 0.50f))
 
-        // Cut out clear viewfinder window
+        // Clear full label frame cutout
         drawRoundRect(
             color = Color.Transparent,
             topLeft = Offset(left, top),
@@ -744,38 +930,40 @@ private fun ScannerReticleOverlay(
             blendMode = BlendMode.Clear
         )
 
-        // Draw crisp industrial corner brackets
-        val right = left + boxWidth
-        val bottom = top + boxHeight
+        // Subtle crisp outline guide
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.35f),
+            topLeft = Offset(left, top),
+            size = Size(boxWidth, boxHeight),
+            cornerRadius = CornerRadius(radius, radius),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx())
+        )
 
-        // Top-left
+        // Bold amber corner brackets
         drawLine(frameColor, Offset(left, top + cornerLen), Offset(left, top), strokeWidth, StrokeCap.Round)
         drawLine(frameColor, Offset(left, top), Offset(left + cornerLen, top), strokeWidth, StrokeCap.Round)
-        // Top-right
         drawLine(frameColor, Offset(right - cornerLen, top), Offset(right, top), strokeWidth, StrokeCap.Round)
         drawLine(frameColor, Offset(right, top), Offset(right, top + cornerLen), strokeWidth, StrokeCap.Round)
-        // Bottom-left
         drawLine(frameColor, Offset(left, bottom - cornerLen), Offset(left, bottom), strokeWidth, StrokeCap.Round)
         drawLine(frameColor, Offset(left, bottom), Offset(left + cornerLen, bottom), strokeWidth, StrokeCap.Round)
-        // Bottom-right
         drawLine(frameColor, Offset(right - cornerLen, bottom), Offset(right, bottom), strokeWidth, StrokeCap.Round)
         drawLine(frameColor, Offset(right, bottom - cornerLen), Offset(right, bottom), strokeWidth, StrokeCap.Round)
 
-        // Animated laser line when actively scanning
-        if (!isPaused) {
-            val y = top + 16.dp.toPx() + (boxHeight - 32.dp.toPx()) * lineProgress
+        // Show scanning sweep beam while processing OCR + Barcode
+        if (isProcessing) {
+            val y = top + 16.dp.toPx() + (boxHeight - 32.dp.toPx()) * sweepProgress
             drawLine(
-                color = frameColor.copy(alpha = 0.32f),
-                start = Offset(left + 14.dp.toPx(), y),
-                end = Offset(right - 14.dp.toPx(), y),
-                strokeWidth = 7.dp.toPx(),
+                color = frameColor.copy(alpha = 0.35f),
+                start = Offset(left + 12.dp.toPx(), y),
+                end = Offset(right - 12.dp.toPx(), y),
+                strokeWidth = 9.dp.toPx(),
                 cap = StrokeCap.Round
             )
             drawLine(
                 color = frameColor,
-                start = Offset(left + 14.dp.toPx(), y),
-                end = Offset(right - 14.dp.toPx(), y),
-                strokeWidth = 2.dp.toPx(),
+                start = Offset(left + 12.dp.toPx(), y),
+                end = Offset(right - 12.dp.toPx(), y),
+                strokeWidth = 2.5.dp.toPx(),
                 cap = StrokeCap.Round
             )
         }
@@ -857,6 +1045,6 @@ private fun CameraFallbackPanel(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(100.dp))
+        Spacer(modifier = Modifier.height(110.dp))
     }
 }

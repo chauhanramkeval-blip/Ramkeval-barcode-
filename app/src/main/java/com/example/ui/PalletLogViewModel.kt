@@ -13,6 +13,7 @@ import com.example.data.ScanRecordEntity
 import com.example.data.ScanRepository
 import com.example.data.ThemeMode
 import com.example.domain.BarcodeSmartParser
+import com.example.domain.LabelDualScanParser
 import com.example.export.ExcelExportHelper
 import com.example.export.ExportResult
 import com.example.hardware.ScanFeedbackManager
@@ -48,6 +49,14 @@ sealed interface UiEvent {
     data class ShareExcel(val uri: Uri, val fileName: String) : UiEvent
 }
 
+data class DualScanPreviewUi(
+    val uniqueBarcodes: List<String> = emptyList(),
+    val rawBarcodeCount: Int = 0,
+    val usedOcrLines: List<String> = emptyList(),
+    val ignoredOcrLines: List<String> = emptyList(),
+    val formatLabel: String = "BARCODE + OCR"
+)
+
 data class PalletLogUiState(
     val currentTab: AppTab = AppTab.SCAN,
     val records: List<ScanRecordEntity> = emptyList(),
@@ -57,6 +66,7 @@ data class PalletLogUiState(
     val settings: AppSettings = AppSettings(),
     val activeDraft: ScanDraft? = null,
     val lastDetectedFormat: String? = null,
+    val dualScanPreview: DualScanPreviewUi? = null,
     val isExporting: Boolean = false,
     val torchEnabled: Boolean = false,
     val pendingDeleteRecord: ScanRecordEntity? = null,
@@ -74,6 +84,7 @@ class PalletLogViewModel(application: Application) : AndroidViewModel(applicatio
     private val _searchQuery = MutableStateFlow("")
     private val _activeDraft = MutableStateFlow<ScanDraft?>(null)
     private val _lastDetectedFormat = MutableStateFlow<String?>(null)
+    private val _dualScanPreview = MutableStateFlow<DualScanPreviewUi?>(null)
     private val _isExporting = MutableStateFlow(false)
     private val _torchEnabled = MutableStateFlow(false)
     private val _pendingDeleteRecord = MutableStateFlow<ScanRecordEntity?>(null)
@@ -95,9 +106,10 @@ class PalletLogViewModel(application: Application) : AndroidViewModel(applicatio
         combine(_isExporting, _torchEnabled, _pendingDeleteRecord, _showClearAllDialog) { exporting, torch, pendingDel, showClear ->
             Quad(exporting, torch, pendingDel, showClear)
         },
+        _dualScanPreview,
         _recordsFlow,
         settingsFlow
-    ) { nav, flags, records, settings ->
+    ) { nav, flags, dualPreview, records, settings ->
         val query = nav.second.trim()
         val filtered = if (query.isEmpty()) {
             records
@@ -128,6 +140,7 @@ class PalletLogViewModel(application: Application) : AndroidViewModel(applicatio
             settings = settings,
             activeDraft = nav.third,
             lastDetectedFormat = nav.fourth,
+            dualScanPreview = dualPreview,
             isExporting = flags.first,
             torchEnabled = flags.second,
             pendingDeleteRecord = flags.third,
@@ -168,29 +181,60 @@ class PalletLogViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     /**
-     * Called when CameraX ML Kit or Photo Picker decodes a barcode/QR payload.
+     * Called when CameraX Capture & Scan or Gallery Photo Picker runs dual ML Kit
+     * Barcode Scanning + Text Recognition (OCR) on the same image frame.
      */
-    fun onBarcodeScanned(rawValue: String, formatLabel: String) {
-        if (_activeDraft.value != null) return // Prevent double-trigger while reviewing form
+    fun onDualLabelScanned(
+        barcodes: List<String>,
+        formatLabels: List<String>,
+        ocrLines: List<String>,
+        isTestMode: Boolean = false
+    ) {
         val currentSettings = settingsFlow.value
-        feedbackManager.triggerSuccess(
-            beepEnabled = currentSettings.beepEnabled,
-            vibrateEnabled = currentSettings.vibrateEnabled
+        val result = LabelDualScanParser.parse(
+            rawBarcodes = barcodes,
+            rawOcrLines = ocrLines,
+            sticky = currentSettings.sticky
         )
-        val parsed = BarcodeSmartParser.parse(rawValue, currentSettings.sticky)
-        _lastDetectedFormat.value = formatLabel
-        _activeDraft.value = parsed.draft
+        if (!isTestMode) {
+            feedbackManager.triggerSuccess(
+                beepEnabled = currentSettings.beepEnabled,
+                vibrateEnabled = currentSettings.vibrateEnabled
+            )
+        }
+
+        val badge = when {
+            isTestMode -> "TEST"
+            result.uniqueBarcodes.isNotEmpty() && result.usedOcrLines.isNotEmpty() -> {
+                val fmt = formatLabels.firstOrNull() ?: "BARCODE"
+                "$fmt + OCR"
+            }
+            result.uniqueBarcodes.isNotEmpty() -> formatLabels.firstOrNull() ?: "BARCODE"
+            else -> "OCR TEXT"
+        }
+
+        _dualScanPreview.value = DualScanPreviewUi(
+            uniqueBarcodes = result.uniqueBarcodes,
+            rawBarcodeCount = result.rawBarcodeCount,
+            usedOcrLines = result.usedOcrLines,
+            ignoredOcrLines = result.ignoredOcrLines,
+            formatLabel = badge
+        )
+        _lastDetectedFormat.value = badge
+        _activeDraft.value = result.draft
     }
 
     fun openManualEntry() {
         val sticky = settingsFlow.value.sticky
         _lastDetectedFormat.value = null
+        _dualScanPreview.value = null
         _activeDraft.value = BarcodeSmartParser.createEmptyDraft(sticky)
     }
 
     fun openEditRecord(record: ScanRecordEntity) {
         val rowNum = (_recordsFlow.value.indexOfFirst { it.id == record.id } + 1).coerceAtLeast(1)
         _lastDetectedFormat.value = null
+        _dualScanPreview.value = null
         _activeDraft.value = ScanDraft.fromEntity(record, rowNum)
     }
 
@@ -201,8 +245,20 @@ class PalletLogViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         val parsed = BarcodeSmartParser.parse(trimmed, settingsFlow.value.sticky)
+        _dualScanPreview.value = null
         _lastDetectedFormat.value = "TEST"
         _activeDraft.value = parsed.draft
+    }
+
+    fun testDualLabel(barcode: String, ocrText: String) {
+        val barcodes = barcode.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+        val lines = ocrText.split('\n', '\r').map { it.trim() }.filter { it.isNotEmpty() }
+        onDualLabelScanned(
+            barcodes = barcodes,
+            formatLabels = listOf("CODE-128"),
+            ocrLines = lines,
+            isTestMode = true
+        )
     }
 
     fun reparseActiveDraft(rawValue: String) {
@@ -213,6 +269,7 @@ class PalletLogViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         val parsed = BarcodeSmartParser.parse(trimmed, settingsFlow.value.sticky)
+        _dualScanPreview.value = null
         _activeDraft.value = parsed.draft.copy(
             editingId = current.editingId,
             editingRowNumber = current.editingRowNumber,
@@ -252,6 +309,7 @@ class PalletLogViewModel(application: Application) : AndroidViewModel(applicatio
     fun dismissDraft() {
         _activeDraft.value = null
         _lastDetectedFormat.value = null
+        _dualScanPreview.value = null
     }
 
     fun saveActiveDraft() {
@@ -269,10 +327,11 @@ class PalletLogViewModel(application: Application) : AndroidViewModel(applicatio
             } else {
                 scanRepository.insert(entity)
                 val label = entity.code.ifBlank { entity.item.ifBlank { "row" } }
-                _events.tryEmit(UiEvent.ShowMessage("Saved \"$label\" (Qty ${entity.qty})"))
+                _events.tryEmit(UiEvent.ShowMessage("Added \"$label\" to table (Qty ${entity.qty})"))
             }
             _activeDraft.value = null
             _lastDetectedFormat.value = null
+            _dualScanPreview.value = null
         }
     }
 

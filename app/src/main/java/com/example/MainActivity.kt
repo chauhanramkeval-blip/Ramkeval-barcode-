@@ -249,8 +249,11 @@ private fun PalletLogApp(
                     when (uiState.currentTab) {
                         AppTab.SCAN -> ScanScreen(
                             uiState = uiState,
-                            onBarcodeScanned = viewModel::onBarcodeScanned,
+                            onDualLabelScanned = { barcodes, formats, ocrLines ->
+                                viewModel.onDualLabelScanned(barcodes, formats, ocrLines)
+                            },
                             onTestBarcode = viewModel::testParseBarcode,
+                            onTestDualLabel = viewModel::testDualLabel,
                             onTorchToggle = viewModel::setTorchEnabled,
                             onBeepToggle = viewModel::toggleBeep,
                             onVibrateToggle = viewModel::toggleVibrate,
@@ -295,6 +298,7 @@ private fun PalletLogApp(
         EntryFormSheet(
             draft = activeDraft,
             formatLabel = uiState.lastDetectedFormat,
+            dualScanPreview = uiState.dualScanPreview,
             sticky = uiState.settings.sticky,
             onFieldChange = viewModel::updateDraftField,
             onToggleLock = viewModel::toggleFieldLock,

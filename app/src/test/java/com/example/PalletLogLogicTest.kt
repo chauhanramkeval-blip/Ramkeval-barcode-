@@ -163,6 +163,74 @@ class PalletLogLogicTest {
     }
 
     @Test
+    fun dualScanParsesPhysicalFormworkLabelDeduplicatesCornersAndIgnoresLogoText() {
+        val cornerBarcodes = listOf("20324918", "20324918", "20324918", "20324918")
+        val ocrLines = listOf(
+            "WINNTUS",
+            "India's most trusted formwork partner",
+            "20324918",
+            "600-W-1160",
+            "446-L4",
+            "GODREJ EWS-OP11",
+            "~"
+        )
+        val sticky = com.example.data.StickyFieldState(
+            lockedFields = setOf(ExcelColumn.TYPE, ExcelColumn.PALLET_NO),
+            lockedValues = mapOf(
+                ExcelColumn.TYPE to "SEC",
+                ExcelColumn.PALLET_NO to "10-L4"
+            )
+        )
+
+        val result = com.example.domain.LabelDualScanParser.parse(cornerBarcodes, ocrLines, sticky)
+        assertEquals(4, result.rawBarcodeCount)
+        assertEquals(listOf("20324918"), result.uniqueBarcodes)
+        assertEquals("20324918", result.draft.code)
+        assertEquals("600", result.draft.widthX)
+        assertEquals("W", result.draft.item)
+        assertEquals("1160", result.draft.heightX)
+        assertEquals("446", result.draft.ipo)
+        assertEquals("L4", result.draft.lot)
+        assertEquals("GODREJ EWS", result.draft.names)
+        assertEquals("OP11", result.draft.blockName)
+        assertEquals("SEC", result.draft.type)
+        assertEquals("10-L4", result.draft.palletNo)
+        assertEquals("1", result.draft.qty)
+        assertTrue(result.ignoredOcrLines.any { it.contains("WINNTUS") })
+        assertTrue(result.ignoredOcrLines.any { it.contains("formwork partner") })
+    }
+
+    @Test
+    fun dualScanHandlesSpacedHyphensAndFullDelimitedBarcodeFallback() {
+        val spaced = com.example.domain.LabelDualScanParser.parse(
+            rawBarcodes = listOf("20324918"),
+            rawOcrLines = listOf("600 – W – 1160", "446 - L4", "GODREJ EWS - OP11"),
+            sticky = StickyFieldState()
+        )
+        assertEquals("600", spaced.draft.widthX)
+        assertEquals("W", spaced.draft.item)
+        assertEquals("1160", spaced.draft.heightX)
+        assertEquals("446", spaced.draft.ipo)
+        assertEquals("L4", spaced.draft.lot)
+        assertEquals("GODREJ EWS", spaced.draft.names)
+        assertEquals("OP11", spaced.draft.blockName)
+
+        // Full delimited barcode takes precedence via hyphen parser
+        val fullBarcode = com.example.domain.LabelDualScanParser.parse(
+            rawBarcodes = listOf("22182232-708-RIVERINE T-3-WRB-2450-305-L4"),
+            rawOcrLines = listOf("WINNTUS"),
+            sticky = StickyFieldState()
+        )
+        assertEquals("22182232", fullBarcode.draft.code)
+        assertEquals("708", fullBarcode.draft.ipo)
+        assertEquals("RIVERINE T-3", fullBarcode.draft.names)
+        assertEquals("WRB", fullBarcode.draft.item)
+        assertEquals("2450", fullBarcode.draft.heightX)
+        assertEquals("305", fullBarcode.draft.widthX)
+        assertEquals("L4", fullBarcode.draft.lot)
+    }
+
+    @Test
     fun xlsxWriterProducesValidWorkbookAndRoundTripsRows() {
         val sampleRows = listOf(
             ScanRecordEntity(
